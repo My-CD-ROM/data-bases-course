@@ -1,0 +1,146 @@
+-- =========================================
+-- ЗАВДАННЯ 1. Створення таблиці журналу
+-- =========================================
+
+CREATE TABLE IF NOT EXISTS medicine_log (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    medicine_id INTEGER,
+    action TEXT,
+    old_price NUMERIC(10, 2),
+    new_price NUMERIC(10, 2),
+    logged_at TIMESTAMP DEFAULT now()
+);
+
+
+-- =========================================
+-- ЗАВДАННЯ 2. AFTER-тригер
+-- =========================================
+
+CREATE OR REPLACE FUNCTION log_medicine_changes()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        INSERT INTO medicine_log (
+            medicine_id, action, old_price, new_price
+        )
+        VALUES (
+            NEW.id, 'INSERT', NULL, NEW.price
+        );
+
+    ELSIF TG_OP = 'UPDATE' THEN
+        IF OLD.price IS DISTINCT FROM NEW.price THEN
+            INSERT INTO medicine_log (
+                medicine_id, action, old_price, new_price
+            )
+            VALUES (
+                NEW.id, 'UPDATE', OLD.price, NEW.price
+            );
+        END IF;
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+
+DROP TRIGGER IF EXISTS trg_log_medicine ON medicines;
+
+CREATE TRIGGER trg_log_medicine
+AFTER INSERT OR UPDATE ON medicines
+FOR EACH ROW
+EXECUTE FUNCTION log_medicine_changes();
+
+
+-- =========================================
+-- ЗАВДАННЯ 3. BEFORE-тригер
+-- =========================================
+
+CREATE OR REPLACE FUNCTION check_medicine_price()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF NEW.price < 0 THEN
+        RAISE EXCEPTION 'Ціна ліків не може бути від''ємною!';
+    END IF;
+
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+
+DROP TRIGGER IF EXISTS trg_check_medicine_price ON medicines;
+
+CREATE TRIGGER trg_check_medicine_price
+BEFORE INSERT OR UPDATE ON medicines
+FOR EACH ROW
+EXECUTE FUNCTION check_medicine_price();
+
+
+-- =========================================
+-- ЗАВДАННЯ 4. Перевірка блокування
+-- =========================================
+
+-- Спроба встановити від'ємну ціну.
+-- Очікується помилка.
+
+UPDATE medicines
+SET price = -100
+WHERE id = 1;
+
+-- Перевіряємо, що ціна не змінилася.
+SELECT id, name, price
+FROM medicines
+WHERE id = 1;
+
+
+-- =========================================
+-- ЗАВДАННЯ 5. Перевірка обох тригерів
+-- =========================================
+
+-- Додаємо тестові ліки.
+-- BEFORE перевіряє ціну.
+-- AFTER записує операцію в журнал.
+
+INSERT INTO medicines (
+    name, manufacturer, form, price, stock_quantity
+)
+VALUES (
+    'Тестові ліки', 'Test', 'Таблетки', 100, 10
+);
+
+
+-- Змінюємо ціну.
+-- AFTER автоматично записує зміну в журнал.
+
+UPDATE medicines
+SET price = 150
+WHERE name = 'Тестові ліки';
+
+
+-- Перевіряємо журнал.
+
+SELECT *
+FROM medicine_log
+ORDER BY id;
+
+
+-- Перевіряємо блокування некоректної зміни.
+-- Очікується помилка.
+
+UPDATE medicines
+SET price = -50
+WHERE name = 'Тестові ліки';
+
+
+-- Перевіряємо, що ціна залишилася 150.
+
+SELECT name, price
+FROM medicines
+WHERE name = 'Тестові ліки';
+
+
+-- Перевіряємо журнал ще раз.
+-- Запису про невдалу зміну ціни бути не повинно.
+
+SELECT *
+FROM medicine_log
+ORDER BY id;
