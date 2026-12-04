@@ -1,0 +1,24 @@
+CREATE TABLE books (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title VARCHAR(200) NOT NULL,
+    author VARCHAR(150) NOT NULL,
+    publication_year INTEGER,
+    genre VARCHAR(100),
+    copies_count INTEGER DEFAULT 1 CHECK (copies_count >= 0),
+    UNIQUE (title, author)
+);
+
+CREATE TABLE readers (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    phone VARCHAR(30) NOT NULL,
+    address TEXT
+);
+
+CREATE TABLE loans (
+    id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    book_id INTEGER NOT NULL REFERENCES books(id) ON DELETE RESTRICT,
+    reader_id INTEGER NOT NULL REFERENCES readers(id) ON DELETE CASCADE,
+    loan_date DATE NOT NULL,
+    return_date DATE
+);
