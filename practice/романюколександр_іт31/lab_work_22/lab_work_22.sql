@@ -88,6 +88,3 @@ $$;
 CALL insert_order_ret(17, 3, 1, 'замовлено', NULL); -- 20
 
 SELECT MAX(id) FROM orders; -- 20
-
------------ TASK 5 -----------
-
