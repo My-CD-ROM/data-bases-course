@@ -1,0 +1,200 @@
+
+-- =========================================
+-- ПРАКТИКА 22. СТВОРЕННЯ ПРОЦЕДУР У POSTGRESQL
+-- База даних: pharmacy_db
+-- =========================================
+
+
+-- =========================================
+-- ЗАВДАННЯ 1. ПРОЦЕДУРА ДЛЯ ПРОДАЖУ
+-- =========================================
+
+-- Перевіряємо початковий стан
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM sales ORDER BY id DESC;
+
+-- Створюємо процедуру
+CREATE OR REPLACE PROCEDURE register_sale(
+    p_medicine_id INTEGER,
+    p_customer_id INTEGER,
+    p_quantity INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    INSERT INTO sales (medicine_id, customer_id, sale_date, quantity)
+    VALUES (p_medicine_id, p_customer_id, CURRENT_DATE, p_quantity);
+
+    UPDATE medicines
+    SET stock_quantity = stock_quantity - p_quantity
+    WHERE id = p_medicine_id;
+END;
+$$;
+
+-- Викликаємо процедуру
+CALL register_sale(1, 1, 1);
+
+-- Перевіряємо результат
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM sales ORDER BY id DESC;
+
+
+-- =========================================
+-- ЗАВДАННЯ 2. СВІДОМІ ПОМИЛКИ
+-- =========================================
+
+-- Помилка 1: процедура викликається через SELECT
+-- SELECT register_sale(1, 1, 1);
+
+-- Помилка 2: недостатня кількість аргументів
+-- CALL register_sale(1, 1);
+
+
+-- =========================================
+-- ЗАВДАННЯ 3. ПЕРЕВІРКА ВХІДНИХ ДАНИХ
+-- =========================================
+
+CREATE OR REPLACE PROCEDURE register_sale(
+    p_medicine_id INTEGER,
+    p_customer_id INTEGER,
+    p_quantity INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_stock INTEGER;
+BEGIN
+    -- Перевірка обов'язкових значень
+    IF p_medicine_id IS NULL OR p_customer_id IS NULL
+       OR p_quantity IS NULL THEN
+        RAISE EXCEPTION 'Обов''язкові значення не можуть бути NULL';
+    END IF;
+
+    -- Перевірка кількості
+    IF p_quantity <= 0 THEN
+        RAISE EXCEPTION 'Кількість має бути більшою за 0. Отримано: %', p_quantity;
+    END IF;
+
+    -- Перевірка наявності товару
+    SELECT stock_quantity INTO v_stock
+    FROM medicines
+    WHERE id = p_medicine_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Ліки з id % не знайдено', p_medicine_id;
+    END IF;
+
+    -- Перевірка залишку
+    IF v_stock < p_quantity THEN
+        RAISE EXCEPTION 'Недостатньо товару. Залишок: %, потрібно: %',
+            v_stock, p_quantity;
+    END IF;
+
+    -- Перевірка покупця
+    IF NOT EXISTS (
+        SELECT 1 FROM customers WHERE id = p_customer_id
+    ) THEN
+        RAISE EXCEPTION 'Покупця з id % не знайдено', p_customer_id;
+    END IF;
+
+    -- Додавання продажу
+    INSERT INTO sales (medicine_id, customer_id, sale_date, quantity)
+    VALUES (p_medicine_id, p_customer_id, CURRENT_DATE, p_quantity);
+
+    -- Зменшення залишку
+    UPDATE medicines
+    SET stock_quantity = stock_quantity - p_quantity
+    WHERE id = p_medicine_id;
+END;
+$$;
+
+-- Успішний виклик
+CALL register_sale(1, 1, 1);
+
+-- Перевірка результату
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM sales ORDER BY id DESC;
+
+-- Некоректний виклик (помилка)
+-- CALL register_sale(1, 1, -5);
+
+-- Перевірка після помилки
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM sales ORDER BY id DESC;
+
+
+-- =========================================
+-- ЗАВДАННЯ 4. ПРОЦЕДУРА З OUT-ПАРАМЕТРОМ
+-- =========================================
+
+CREATE OR REPLACE PROCEDURE register_sale_ret(
+    p_medicine_id INTEGER,
+    p_customer_id INTEGER,
+    p_quantity INTEGER,
+    OUT p_sale_id INTEGER
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_stock INTEGER;
+BEGIN
+    IF p_medicine_id IS NULL OR p_customer_id IS NULL
+       OR p_quantity IS NULL THEN
+        RAISE EXCEPTION 'Обов''язкові значення не можуть бути NULL';
+    END IF;
+
+    IF p_quantity <= 0 THEN
+        RAISE EXCEPTION 'Кількість має бути більшою за 0: %', p_quantity;
+    END IF;
+
+    SELECT stock_quantity INTO v_stock
+    FROM medicines
+    WHERE id = p_medicine_id;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Ліки з id % не знайдено', p_medicine_id;
+    END IF;
+
+    IF v_stock < p_quantity THEN
+        RAISE EXCEPTION 'Недостатньо товару. Залишок: %, потрібно: %',
+            v_stock, p_quantity;
+    END IF;
+
+    IF NOT EXISTS (
+        SELECT 1 FROM customers WHERE id = p_customer_id
+    ) THEN
+        RAISE EXCEPTION 'Покупця з id % не знайдено', p_customer_id;
+    END IF;
+
+    -- Додаємо продаж і отримуємо його id
+    INSERT INTO sales (medicine_id, customer_id, sale_date, quantity)
+    VALUES (p_medicine_id, p_customer_id, CURRENT_DATE, p_quantity)
+    RETURNING id INTO p_sale_id;
+
+    -- Зменшуємо залишок
+    UPDATE medicines
+    SET stock_quantity = stock_quantity - p_quantity
+    WHERE id = p_medicine_id;
+END;
+$$;
+
+-- Виклик процедури (NULL на місці OUT)
+CALL register_sale_ret(1, 1, 1, NULL);
+
+-- Перевіряємо отриманий id
+SELECT MAX(id) FROM sales;
+
+-- Перевіряємо останній продаж
+SELECT * FROM sales ORDER BY id DESC LIMIT 1;
+
+-- Перевіряємо залишок
+SELECT * FROM medicines WHERE id = 1;
+
+
+-- =========================================
+-- ПЕРЕГЛЯД ПРОЦЕДУР
+-- =========================================
+
+-- У pgAdmin: Schemas -> public -> Procedures
+-- У psql:
+-- \df

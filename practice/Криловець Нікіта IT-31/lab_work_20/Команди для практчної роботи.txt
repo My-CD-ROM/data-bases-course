@@ -1,0 +1,150 @@
+-- =============================================
+-- ЗАВДАННЯ 1. ПОДАННЯ-ФІЛЬТР
+-- =============================================
+
+CREATE OR REPLACE VIEW medicines_available AS
+SELECT name, manufacturer, form, price, stock_quantity
+FROM medicines
+WHERE stock_quantity > 0;
+
+SELECT * FROM medicines_available;
+
+
+-- =============================================
+-- ЗАВДАННЯ 2. ПОДАННЯ ЗАВЖДИ АКТУАЛЬНЕ
+-- =============================================
+
+-- Перевірка до додавання нового запису
+SELECT * FROM medicines_available;
+
+-- Додавання нового препарату
+INSERT INTO medicines (name, manufacturer, form, price, stock_quantity)
+VALUES ('Парацетамол', 'Дарниця', 'Таблетки', 45.50, 100);
+
+-- Перевірка після додавання
+SELECT * FROM medicines_available;
+
+
+-- =============================================
+-- ЗАВДАННЯ 3. ЗАПИС ЧЕРЕЗ ПРОСТЕ ПОДАННЯ
+-- =============================================
+
+-- Додавання препарату безпосередньо через VIEW
+INSERT INTO medicines_available (name, manufacturer, form, price, stock_quantity)
+VALUES ('Ібупрофен', 'Фармак', 'Таблетки', 65.00, 50);
+
+-- Перевірка базової таблиці
+SELECT * FROM medicines;
+
+
+-- =============================================
+-- ЗАВДАННЯ 4. МАТЕРІАЛІЗОВАНЕ ПОДАННЯ І REFRESH
+-- =============================================
+
+-- Створення матеріалізованого подання
+DROP MATERIALIZED VIEW IF EXISTS medicines_available_mat;
+
+CREATE MATERIALIZED VIEW medicines_available_mat AS
+SELECT name, manufacturer, form, price, stock_quantity
+FROM medicines
+WHERE stock_quantity > 0;
+
+-- Перевірка кількості записів
+SELECT COUNT(*) FROM medicines_available;
+SELECT COUNT(*) FROM medicines_available_mat;
+
+-- Додавання нового препарату
+INSERT INTO medicines (name, manufacturer, form, price, stock_quantity)
+VALUES ('Аспірин', 'Байєр', 'Таблетки', 80.00, 30);
+
+-- Порівняння кількості записів до оновлення
+SELECT COUNT(*) FROM medicines_available;
+SELECT COUNT(*) FROM medicines_available_mat;
+
+-- Оновлення матеріалізованого подання
+REFRESH MATERIALIZED VIEW medicines_available_mat;
+
+-- Перевірка після оновлення
+SELECT COUNT(*) FROM medicines_available_mat;
+
+
+-- =============================================
+-- ЗАВДАННЯ 5. CREATE OR REPLACE VIEW
+-- =============================================
+
+-- Додавання колонки id до існуючого подання
+CREATE OR REPLACE VIEW medicines_available AS
+SELECT name, manufacturer, form, price, stock_quantity, id
+FROM medicines
+WHERE stock_quantity > 0;
+
+-- Перевірка зміненого подання
+SELECT * FROM medicines_available;
+
+
+-- =============================================
+-- ЗАВДАННЯ 6. ЯКІ ПОДАННЯ МОЖНА ЗМІНЮВАТИ
+-- =============================================
+
+-- Частина 1. Створення подання з JOIN
+
+CREATE OR REPLACE VIEW sales_with_medicines AS
+SELECT
+    sales.medicine_id,
+    medicines.name AS medicine_name,
+    sales.customer_id,
+    sales.sale_date,
+    sales.quantity
+FROM sales
+JOIN medicines ON sales.medicine_id = medicines.id;
+
+-- Перевірка подання
+SELECT * FROM sales_with_medicines;
+
+-- Спроба INSERT через JOIN-подання.
+-- Помилка перехоплюється, щоб решта коду виконалася.
+DO $$
+BEGIN
+    INSERT INTO sales_with_medicines
+        (medicine_id, customer_id, sale_date, quantity)
+    VALUES
+        (1, 1, CURRENT_DATE, 1);
+
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Очікувана помилка: %', SQLERRM;
+END $$;
+
+
+-- Частина 2. WITH CHECK OPTION
+
+-- Додавання перевірки умови до подання
+CREATE OR REPLACE VIEW medicines_available AS
+SELECT name, manufacturer, form, price, stock_quantity, id
+FROM medicines
+WHERE stock_quantity > 0
+WITH CHECK OPTION;
+
+-- INSERT, який відповідає умові WHERE
+INSERT INTO medicines_available
+    (name, manufacturer, form, price, stock_quantity)
+VALUES
+    ('Но-шпа', 'Санофі', 'Таблетки', 120.00, 20);
+
+-- INSERT, який НЕ відповідає умові WHERE
+-- Помилка перехоплюється, щоб скрипт продовжив виконання.
+DO $$
+BEGIN
+    INSERT INTO medicines_available
+        (name, manufacturer, form, price, stock_quantity)
+    VALUES
+        ('Тестовий препарат', 'Тест', 'Таблетки', 50.00, 0);
+
+EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'Очікувана помилка: %', SQLERRM;
+END $$;
+
+-- Перевірка результату
+SELECT * FROM medicines_available;
+
+-- Перевірка базової таблиці
+SELECT * FROM medicines;

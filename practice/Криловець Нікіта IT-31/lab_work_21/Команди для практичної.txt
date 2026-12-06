@@ -1,0 +1,159 @@
+        RETURN 'Дешевий';
+    ELSIF p_price <= 1000 THEN
+        RETURN 'Середній';
+    ELSE
+        RETURN 'Дорогий';
+    END IF;
+END;
+$$ LANGUAGE plpgsql;
+
+SELECT name, price, price_category(price) AS category
+FROM medicines;
+
+-- Перевірка граничних значень та NULL:
+SELECT
+    price,
+    price_category(price) AS category
+FROM (VALUES
+    (NULL::NUMERIC),
+    (99.99::NUMERIC),
+    (100::NUMERIC),
+    (1000::NUMERIC),
+    (1000.01::NUMERIC)
+) AS test_values(price);
+
+
+-- ============================================================
+-- Завдання 3. Функція, що повертає таблицю
+-- Повертає препарати заданого виробника.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION medicines_by_manufacturer(p_manufacturer TEXT)
+RETURNS TABLE(
+    id INTEGER,
+    name TEXT,
+    manufacturer TEXT,
+    form TEXT,
+    price NUMERIC,
+    stock_quantity INTEGER
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        m.id,
+        m.name::TEXT,
+        m.manufacturer::TEXT,
+        m.form::TEXT,
+        m.price::NUMERIC,
+        m.stock_quantity::INTEGER
+    FROM medicines AS m
+    WHERE m.manufacturer = p_manufacturer;
+END;
+$$ LANGUAGE plpgsql;
+
+SELECT * FROM medicines_by_manufacturer('Фармак');
+
+-- Порівняння з прямим SELECT:
+SELECT id, name, manufacturer, form, price, stock_quantity
+FROM medicines
+WHERE manufacturer = 'Фармак';
+
+
+-- ============================================================
+-- Завдання 4. Свідома помилка: COMMIT у функції
+-- Спочатку створіть функцію, потім окремо виконайте SELECT.
+-- Виклик має завершитися помилкою invalid transaction termination.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION test_commit()
+RETURNS VOID AS $$
+BEGIN
+    COMMIT;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Виконати окремо, щоб зафіксувати точний текст помилки PostgreSQL:
+-- SELECT test_commit();
+
+
+-- ============================================================
+-- Завдання 5. Функція у WHERE
+-- Відбираємо дорогі препарати за допомогою функції з завдання 2.
+-- ============================================================
+
+SELECT *
+FROM medicines
+WHERE price_category(price) = 'Дорогий';
+
+-- Те саме через CASE:
+SELECT *
+FROM medicines
+WHERE CASE
+    WHEN price IS NULL THEN 'Невідома ціна'
+    WHEN price < 100 THEN 'Дешевий'
+    WHEN price <= 1000 THEN 'Середній'
+    ELSE 'Дорогий'
+END = 'Дорогий';
+
+
+-- ============================================================
+-- Завдання 6. Точний збіг типів у RETURN QUERY
+-- Спочатку створіть функцію з INTEGER та окремо викличте її.
+-- COUNT(*) повертає BIGINT, тому виклик має завершитися помилкою.
+-- ============================================================
+
+CREATE OR REPLACE FUNCTION medicine_count_by_manufacturer()
+RETURNS TABLE(
+    manufacturer TEXT,
+    total_count INTEGER
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        m.manufacturer::TEXT,
+        COUNT(*)
+    FROM medicines AS m
+    GROUP BY m.manufacturer;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Виконати окремо, щоб зафіксувати точний текст помилки:
+-- SELECT * FROM medicine_count_by_manufacturer();
+
+
+-- Виправлення №1: привести COUNT(*) до INTEGER.
+CREATE OR REPLACE FUNCTION medicine_count_by_manufacturer()
+RETURNS TABLE(
+    manufacturer TEXT,
+    total_count INTEGER
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        m.manufacturer::TEXT,
+        COUNT(*)::INTEGER
+    FROM medicines AS m
+    GROUP BY m.manufacturer;
+END;
+$$ LANGUAGE plpgsql;
+
+SELECT * FROM medicine_count_by_manufacturer();
+
+
+-- Виправлення №2: оголосити колонку кількості як BIGINT.
+CREATE OR REPLACE FUNCTION medicine_count_by_manufacturer()
+RETURNS TABLE(
+    manufacturer TEXT,
+    total_count BIGINT
+) AS $$
+BEGIN
+    RETURN QUERY
+    SELECT
+        m.manufacturer::TEXT,
+        COUNT(*)
+    FROM medicines AS m
+    GROUP BY m.manufacturer;
+END;
+$$ LANGUAGE plpgsql;
+
+SELECT * FROM medicine_count_by_manufacturer();

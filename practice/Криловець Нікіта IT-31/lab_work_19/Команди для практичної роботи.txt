@@ -1,0 +1,105 @@
+Таблиця medicines
+CREATE TABLE medicines (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    manufacturer VARCHAR(100) NOT NULL,
+    form VARCHAR(50) NOT NULL,
+    price NUMERIC(10, 2) NOT NULL,
+    stock_quantity INTEGER NOT NULL,
+    price_with_vat NUMERIC(10, 2) NOT NULL,
+    has_stock INTEGER NOT NULL
+);
+
+INSERT INTO medicines (id, name, manufacturer, form, price, stock_quantity, price_with_vat, has_stock) VALUES
+    (1, 'Парацетамол', 'Дарниця', 'таблетки', 500.0, 119, 600.0, 1),
+    (2, 'Аспірин', 'Bayer', 'таблетки', 60.0, 80, 72.0, 1),
+    (3, 'Но-шпа', 'Chinoin', 'таблетки', 95.0, 50, 114.0, 1),
+    (4, 'Ібупрофен', 'Дарниця', 'капсули', 70.0, 65, 84.0, 1),
+    (5, 'Вітамін С', 'Київський вітамінний завод', 'таблетки', 55.0, 100, 66.0, 1),
+    (6, 'Називін', 'Фармак', 'спрей', 85.0, 40, 102.0, 1),
+    (7, 'Анальгін', 'Дарниця', 'таблетки', 40.0, 90, 48.0, 1),
+    (8, 'Атифлу', 'Фармак', 'порошок', 110.0, 30, 132.0, 1),
+    (9, 'Мезим', 'Berlin-Chemie', 'таблетки', 130.0, 45, 156.0, 1),
+    (10, 'Активоване вугілля', 'Дарниця', 'таблетки', 25.0, 150, 30.0, 1),
+    (12, 'Німесил', 'Berlin-Chemie', 'порошок', 65.0, 45, 78.0, 1),
+    (13, 'Ренні', 'Bayer', 'таблетки', 75.0, 55, 90.0, 1),
+    (14, 'Ефералган', 'Upsa', 'таблетки', 90.0, 40, 108.0, 1),
+    (15, 'Ліностин', 'Тернофарм', 'краплі', 50.0, 30, 60.0, 1),
+    (16, 'Цитрамон', 'Дарниця', 'таблетки', 22.0, 80, 26.4, 1),
+    (17, 'Кетанов', 'Дарниця', 'таблетки', 60.0, 35, 72.0, 1),
+    (18, 'Фервекс', 'Bristol-Myers', 'порошок', 110.0, 25, 132.0, 1),
+    (19, 'Смекта', 'Ipsen', 'порошок', 95.0, 38, 114.0, 1);
+
+SELECT setval('medicines_id_seq', (SELECT MAX(id) FROM medicines));
+
+
+Таблиця customers
+CREATE TABLE customers (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    phone VARCHAR(20) NOT NULL UNIQUE
+);
+
+INSERT INTO customers (name, phone) VALUES
+    ('Іван Петренко', '+380501234567'),
+    ('Олександр Коваленко', '+380671234568'),
+    ('Марія Шевченко', '+380931234569'),
+    ('Анна Мельник', '+380991234570'),
+    ('Максим Бондаренко', '+380631234571'),
+    ('Тестовий покупець', '+380501234572');
+
+SELECT setval('customers_id_seq', (SELECT MAX(id) FROM customers));
+
+
+Таблиця sales
+CREATE TABLE sales (
+    id SERIAL PRIMARY KEY,
+    medicine_id INTEGER NOT NULL REFERENCES medicines(id),
+    customer_id INTEGER NOT NULL REFERENCES customers(id),
+    sale_date DATE NOT NULL,
+    quantity INTEGER NOT NULL
+);
+
+INSERT INTO sales (medicine_id, customer_id, sale_date, quantity) VALUES
+    (1, 2, '2026-09-20', 2),
+    (3, 1, '2026-09-20', 1),
+    (2, 4, '2026-09-21', 3),
+    (5, 3, '2026-09-21', 1),
+    (8, 5, '2026-09-22', 2),
+    (1, 3, '2026-09-22', 1),
+    (4, 1, '2026-09-22', 2),
+    (6, 4, '2026-09-22', 1),
+    (9, 5, '2026-09-22', 1),
+    (10, 2, '2026-09-22', 4),
+    (1, 1, '2026-11-12', 1);
+
+SELECT setval('sales_id_seq', (SELECT MAX(id) FROM sales));
+
+
+Перевірка кількості записів
+SELECT COUNT(*) FROM medicines;
+SELECT COUNT(*) FROM customers;
+SELECT COUNT(*) FROM sales;
+
+
+Перевірка всіх таблиць
+SELECT * FROM medicines;
+SELECT * FROM customers;
+SELECT * FROM sales;
+
+
+Перевірка зв'язків між таблицями
+SELECT
+    sales.id,
+    medicines.name AS medicine,
+    customers.name AS customer,
+    sales.sale_date,
+    sales.quantity
+FROM sales
+JOIN medicines ON sales.medicine_id = medicines.id
+JOIN customers ON sales.customer_id = customers.id;
+
+
+Перевірка зовнішнього ключа (має виникнути помилка)
+INSERT INTO sales (medicine_id, customer_id, sale_date, quantity)
+VALUES (999999, 999999, '2026-12-01', 1);

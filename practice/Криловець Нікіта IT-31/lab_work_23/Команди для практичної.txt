@@ -1,0 +1,370 @@
+CREATE TABLE IF NOT EXISTS suppliers (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS deliveries (
+    id SERIAL PRIMARY KEY,
+    medicine_id INTEGER REFERENCES medicines(id),
+    supplier_id INTEGER REFERENCES suppliers(id),
+    quantity INTEGER NOT NULL,
+    purchase_price NUMERIC(10, 2) NOT NULL,
+    delivery_date DATE
+);
+
+-- Приклад постачальника
+INSERT INTO suppliers (name)
+SELECT 'Постачальник 1'
+WHERE NOT EXISTS (
+    SELECT 1 FROM suppliers WHERE name = 'Постачальник 1'
+);
+
+
+-- =============================================
+-- ЗАВДАННЯ 1. ПРОЦЕДУРА ПРИЙОМУ ПОСТАВКИ
+-- =============================================
+
+CREATE OR REPLACE PROCEDURE receive_delivery(
+    p_medicine_id INTEGER,
+    p_supplier_id INTEGER,
+    p_quantity INTEGER,
+    p_purchase_price NUMERIC
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_price NUMERIC;
+BEGIN
+    -- Перевірка кількості
+    IF p_quantity IS NULL OR p_quantity <= 0 THEN
+        RAISE EXCEPTION 'Кількість має бути більшою за 0: %', p_quantity;
+    END IF;
+
+    -- Перевірка закупівельної ціни
+    IF p_purchase_price IS NULL OR p_purchase_price <= 0 THEN
+        RAISE EXCEPTION 'Закупівельна ціна має бути більшою за 0';
+    END IF;
+
+    -- Перевірка препарату
+    SELECT price INTO v_price
+    FROM medicines
+    WHERE id = p_medicine_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Препарат з id % не знайдено', p_medicine_id;
+    END IF;
+
+    -- Закупівельна ціна має бути меншою за роздрібну
+    IF p_purchase_price >= v_price THEN
+        RAISE EXCEPTION
+            'Закупівельна ціна % має бути меншою за роздрібну %',
+            p_purchase_price, v_price;
+    END IF;
+
+    -- Додавання поставки
+    INSERT INTO deliveries (
+        medicine_id, supplier_id, quantity,
+        purchase_price, delivery_date
+    )
+    VALUES (
+        p_medicine_id, p_supplier_id, p_quantity,
+        p_purchase_price, CURRENT_DATE
+    );
+
+    -- Збільшення залишку
+    UPDATE medicines
+    SET stock_quantity = stock_quantity + p_quantity
+    WHERE id = p_medicine_id;
+
+    RAISE NOTICE 'Поставку прийнято. Кількість: %, новий залишок: %',
+        p_quantity,
+        (SELECT stock_quantity FROM medicines WHERE id = p_medicine_id);
+END;
+$$;
+
+
+-- Перевірка початкового стану
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM deliveries ORDER BY id DESC;
+
+-- Успішний виклик
+CALL receive_delivery(1, 1, 10, 10);
+
+-- Перевірка результату
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM deliveries ORDER BY id DESC;
+
+-- Помилка 1: неправильна кількість
+-- CALL receive_delivery(1, 1, -5, 10);
+
+-- Перевірка після помилки
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM deliveries ORDER BY id DESC;
+
+-- Помилка 2: закупівельна ціна більша за роздрібну
+-- CALL receive_delivery(1, 1, 5, 999999);
+
+-- Перевірка після помилки
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM deliveries ORDER BY id DESC;
+
+
+-- =============================================
+-- ЗАВДАННЯ 2. ЗРОЗУМІЛЕ ПОВІДОМЛЕННЯ
+-- ЗАМІСТЬ ПОМИЛКИ ЗОВНІШНЬОГО КЛЮЧА
+-- =============================================
+
+CREATE OR REPLACE PROCEDURE receive_delivery(
+    p_medicine_id INTEGER,
+    p_supplier_id INTEGER,
+    p_quantity INTEGER,
+    p_purchase_price NUMERIC
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_price NUMERIC;
+BEGIN
+    IF p_quantity IS NULL OR p_quantity <= 0 THEN
+        RAISE EXCEPTION 'Некоректна кількість: %', p_quantity;
+    END IF;
+
+    IF p_purchase_price IS NULL OR p_purchase_price <= 0 THEN
+        RAISE EXCEPTION 'Некоректна закупівельна ціна';
+    END IF;
+
+    SELECT price INTO v_price
+    FROM medicines
+    WHERE id = p_medicine_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Препарат з id % не знайдено', p_medicine_id;
+    END IF;
+
+    IF p_purchase_price >= v_price THEN
+        RAISE EXCEPTION 'Закупівельна ціна має бути меншою за роздрібну';
+    END IF;
+
+    -- Обробка помилки зовнішнього ключа
+    BEGIN
+        INSERT INTO deliveries (
+            medicine_id, supplier_id, quantity,
+            purchase_price, delivery_date
+        )
+        VALUES (
+            p_medicine_id, p_supplier_id, p_quantity,
+            p_purchase_price, CURRENT_DATE
+        );
+    EXCEPTION
+        WHEN foreign_key_violation THEN
+            RAISE EXCEPTION 'Постачальника з id % не існує', p_supplier_id;
+    END;
+
+    UPDATE medicines
+    SET stock_quantity = stock_quantity + p_quantity
+    WHERE id = p_medicine_id;
+
+    RAISE NOTICE 'Поставку успішно прийнято';
+END;
+$$;
+
+-- Виклик з неіснуючим постачальником
+-- CALL receive_delivery(1, 999999, 5, 10);
+
+-- Перевірка, що змін не відбулося
+SELECT * FROM medicines WHERE id = 1;
+SELECT * FROM deliveries ORDER BY id DESC;
+
+
+-- =============================================
+-- ЗАВДАННЯ 3. ПОРЦІЙНЕ ОНОВЛЕННЯ ЦІН
+-- =============================================
+
+-- Зберігаємо початкові ціни для завдання 5
+CREATE TEMP TABLE medicine_prices_backup
+ON COMMIT PRESERVE ROWS AS
+SELECT id, price FROM medicines;
+
+-- Процедура збільшення цін
+CREATE OR REPLACE PROCEDURE reprice_medicines(
+    p_percent NUMERIC,
+    p_max NUMERIC
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    r RECORD;
+    v_new NUMERIC;
+BEGIN
+    FOR r IN
+        SELECT id, price
+        FROM medicines
+        ORDER BY id
+    LOOP
+        v_new := round(r.price::NUMERIC * (1 + p_percent / 100), 2);
+
+        IF v_new > p_max THEN
+            RAISE EXCEPTION
+                'Ціна препарату % перевищила межу: %',
+                r.id, v_new;
+        END IF;
+
+        UPDATE medicines
+        SET price = v_new
+        WHERE id = r.id;
+
+        COMMIT;
+    END LOOP;
+END;
+$$;
+
+-- Перегляд цін до зміни
+SELECT id, name, price
+FROM medicines
+ORDER BY id;
+
+-- Виклик процедури
+-- Межу потрібно підібрати так, щоб помилка виникла посередині таблиці.
+-- CALL виконуй ОКРЕМО, не разом з іншими командами!
+-- CALL reprice_medicines(10, 1000);
+
+-- Перевірка цін після виклику
+SELECT id, name, price
+FROM medicines
+ORDER BY id;
+
+
+-- =============================================
+-- ЗАВДАННЯ 4А. CALL ВСЕРЕДИНІ BEGIN
+-- =============================================
+
+-- Виконати окремо:
+-- BEGIN;
+-- CALL reprice_medicines(10, 999999);
+-- Очікувана помилка:
+-- ERROR: invalid transaction termination
+-- ROLLBACK;
+
+-- Перевірка цін
+SELECT id, name, price
+FROM medicines
+ORDER BY id;
+
+
+-- =============================================
+-- ЗАВДАННЯ 4Б. COMMIT У БЛОЦІ EXCEPTION
+-- =============================================
+
+-- Тимчасово створюємо процедуру з COMMIT
+-- усередині блоку EXCEPTION
+
+CREATE OR REPLACE PROCEDURE receive_delivery(
+    p_medicine_id INTEGER,
+    p_supplier_id INTEGER,
+    p_quantity INTEGER,
+    p_purchase_price NUMERIC
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    v_price NUMERIC;
+BEGIN
+    SELECT price INTO v_price
+    FROM medicines
+    WHERE id = p_medicine_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Препарат не знайдено';
+    END IF;
+
+    BEGIN
+        INSERT INTO deliveries (
+            medicine_id, supplier_id, quantity,
+            purchase_price, delivery_date
+        )
+        VALUES (
+            p_medicine_id, p_supplier_id, p_quantity,
+            p_purchase_price, CURRENT_DATE
+        );
+
+        COMMIT;
+
+    EXCEPTION
+        WHEN foreign_key_violation THEN
+            RAISE EXCEPTION 'Постачальника не знайдено';
+    END;
+
+    UPDATE medicines
+    SET stock_quantity = stock_quantity + p_quantity
+    WHERE id = p_medicine_id;
+END;
+$$;
+
+-- Виклик з коректними даними
+-- Очікувана помилка:
+-- ERROR: cannot commit while a subtransaction is active
+-- CALL receive_delivery(1, 1, 5, 10);
+
+
+-- Повертаємо робочу версію процедури
+-- Повторно виконай код ЗАВДАННЯ 2,
+-- щоб відновити правильну процедуру receive_delivery.
+
+
+-- =============================================
+-- ЗАВДАННЯ 5. ПОРІВНЯННЯ З COMMIT І БЕЗ COMMIT
+-- =============================================
+
+-- Повертаємо початкові ціни
+UPDATE medicines m
+SET price = b.price
+FROM medicine_prices_backup b
+WHERE m.id = b.id;
+
+-- Перевіряємо початкові ціни
+SELECT id, name, price
+FROM medicines
+ORDER BY id;
+
+-- Створюємо процедуру БЕЗ COMMIT
+CREATE OR REPLACE PROCEDURE reprice_medicines(
+    p_percent NUMERIC,
+    p_max NUMERIC
+)
+LANGUAGE plpgsql
+AS $$
+DECLARE
+    r RECORD;
+    v_new NUMERIC;
+BEGIN
+    FOR r IN
+        SELECT id, price
+        FROM medicines
+        ORDER BY id
+    LOOP
+        v_new := round(r.price::NUMERIC * (1 + p_percent / 100), 2);
+
+        IF v_new > p_max THEN
+            RAISE EXCEPTION
+                'Ціна препарату % перевищила межу: %',
+                r.id, v_new;
+        END IF;
+
+        UPDATE medicines
+        SET price = v_new
+        WHERE id = r.id;
+
+    END LOOP;
+END;
+$$;
+
+-- Виклик без COMMIT
+-- CALL reprice_medicines(10, 1000);
+
+-- Перевірка результату
+SELECT id, name, price
+FROM medicines
+ORDER BY id;
