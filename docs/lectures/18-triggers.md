@@ -719,12 +719,99 @@ INSERT 0 3
 ```
 
 У тригері `FOR EACH STATEMENT` змінні `NEW` і `OLD` дорівнюють `NULL`:
-тригер не знає, які саме рядки змінено. Тому журнал окремих рядків він не
-замінить, а годиться для записів на рівні всієї команди, як «імпорт
-виконано». Результат `AFTER`-тригера ігнорується, тож `RETURN NULL` тут
-безпечний. (Для довідки: усі змінені рядки такий тригер може отримати як
-таблицю, `REFERENCING NEW TABLE AS new_rows`, і, наприклад, порахувати їх
-`SELECT COUNT(*) FROM new_rows`.)
+окремого рядка в такого тригера немає. Тому він годиться для записів на
+рівні всієї команди, як «імпорт виконано». Результат `AFTER`-тригера
+ігнорується, тож `RETURN NULL` тут безпечний.
+
+**Перехідні таблиці: `REFERENCING`.** Змінені рядки тригер `FOR EACH
+STATEMENT` все ж може отримати – не по одному, а цілою таблицею. Для цього
+в `CREATE TRIGGER` перед `FOR EACH` пишуть `REFERENCING` і дають назву
+**перехідній таблиці** (transition table):
+
+- `NEW TABLE AS назва` – рядки після зміни (для `INSERT` і `UPDATE`);
+- `OLD TABLE AS назва` – рядки до зміни (для `UPDATE` і `DELETE`).
+
+У функції-тригері до перехідної таблиці звертаються за назвою, як до
+звичайної таблиці, але лише для читання, і існує вона тільки під час
+виконання тригера. Додамо до журналу імпорту кількість доданих тварин:
+
+```sql
+CREATE OR REPLACE FUNCTION log_import() RETURNS TRIGGER AS $$
+BEGIN
+    INSERT INTO import_log (note)
+    SELECT 'додано тварин: ' || COUNT(*) FROM new_rows;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE TRIGGER trg_import AFTER INSERT ON animals
+REFERENCING NEW TABLE AS new_rows
+FOR EACH STATEMENT EXECUTE FUNCTION log_import();
+
+INSERT INTO animals (name, species, age)
+VALUES ('Бублик', 'кіт', 2), ('Дружок', 'собака', 4);
+
+SELECT id, note FROM import_log;
+```
+
+```text
+INSERT 0 2
+ id |       note
+----+------------------
+  1 | додано тварин
+  2 | додано тварин: 2
+```
+
+`CREATE OR REPLACE` замінює і функцію, і тригер (розділ 5), тож видаляти
+їх не потрібно. Тригер, як і раніше, спрацював один раз на всю команду,
+але тепер знає, скільки рядків вона додала.
+
+Для `UPDATE` доступні обидві таблиці. Їх з’єднують за ключем, щоб
+порівняти значення до і після зміни. Порахуємо, скільки тварин команда
+зняла з обліку:
+
+```sql
+CREATE FUNCTION log_status_summary() RETURNS TRIGGER AS $$
+BEGIN
+    INSERT INTO import_log (note)
+    SELECT 'знято з обліку: ' || COUNT(*)
+    FROM old_rows o JOIN new_rows n ON n.id = o.id
+    WHERE o.status = 'на обліку' AND n.status = 'вибув';
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_status_summary AFTER UPDATE ON animals
+REFERENCING OLD TABLE AS old_rows NEW TABLE AS new_rows
+FOR EACH STATEMENT EXECUTE FUNCTION log_status_summary();
+
+UPDATE animals SET status = 'вибув' WHERE species = 'собака';
+
+SELECT id, note FROM import_log;
+```
+
+```text
+UPDATE 6
+ id |       note
+----+-------------------
+  1 | додано тварин
+  2 | додано тварин: 2
+  3 | знято з обліку: 6
+```
+
+Перехідні таблиці мають обмеження. Якщо їх порушити, PostgreSQL не
+створить тригер і пояснить причину:
+
+```text
+ERROR:  transition table name can only be specified for an AFTER trigger
+ERROR:  OLD TABLE can only be specified for a DELETE or UPDATE trigger
+ERROR:  NEW TABLE can only be specified for an INSERT or UPDATE trigger
+ERROR:  transition tables cannot be specified for triggers with column lists
+```
+
+Отже, `REFERENCING` буває лише в `AFTER`-тригерах; у тригері на `INSERT`
+немає `OLD TABLE`, на `DELETE` – `NEW TABLE`; поєднувати перехідні
+таблиці з `UPDATE OF колонка` не можна.
 
 ## 10. Запитання для самоперевірки
 
@@ -760,6 +847,11 @@ INSERT 0 3
 Кожен такий `UPDATE` знову запускає той самий тригер. Виникає рекурсія,
 яка завершується помилкою `stack depth limit exceeded`.
 
+**Як тригер `FOR EACH STATEMENT` дізнається, які рядки змінила команда?**
+
+Через перехідні таблиці: `REFERENCING NEW TABLE AS …` (рядки після зміни)
+і `OLD TABLE AS …` (рядки до зміни). Вони бувають лише в `AFTER`-тригерах.
+
 **Як тимчасово вимкнути тригер, не видаляючи його?**
 
 Командою `ALTER TABLE таблиця DISABLE TRIGGER назва_тригера;`, а після
@@ -785,7 +877,9 @@ INSERT 0 3
   `RETURN` дає помилку; `UPDATE` власної таблиці в тригері – рекурсія.
 - `DISABLE`/`ENABLE TRIGGER` вимикають і вмикають тригер, `DROP TRIGGER
   ... ON таблиця` видаляє. Рядковий тригер на мільйоні рядків працює в
-  кілька разів повільніше; `FOR EACH STATEMENT` спрацьовує раз на команду.
+  кілька разів повільніше; `FOR EACH STATEMENT` спрацьовує раз на команду,
+  а змінені рядки отримує через `REFERENCING NEW TABLE` / `OLD TABLE`
+  (лише в `AFTER`-тригерах).
 
 Цією лекцією завершується модуль 4 і весь курс: від першого `CREATE
 TABLE` у SQLite до тригерів у PostgreSQL. Далі – практика 24 і

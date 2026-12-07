@@ -549,7 +549,7 @@ QUERY:  NOT v_name
 знайшов, що змінювати:
 
 ```sql
-CREATE FUNCTION set_status(p_id INTEGER, p_status TEXT)
+CREATE FUNCTION set_animal_status(p_id INTEGER, p_status TEXT)
 RETURNS VOID AS $$
 BEGIN
     UPDATE animals SET status = p_status WHERE id = p_id;
@@ -559,12 +559,12 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-SELECT set_status(99, 'вибув');
+SELECT set_animal_status(99, 'вибув');
 ```
 
 ```text
 ERROR:  Тварини з id 99 немає
-CONTEXT:  PL/pgSQL function set_status(integer,text) line 5 at RAISE
+CONTEXT:  PL/pgSQL function set_animal_status(integer,text) line 5 at RAISE
 ```
 
 Без перевірки `UPDATE` для неіснуючого id мовчки змінив би 0 рядків.
